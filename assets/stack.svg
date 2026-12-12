@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="198" viewBox="0 0 1200 198" role="img" aria-label="Stack: AWS, MySQL, MSSQL, PostgreSQL, Kotlin, TypeScript, JavaScript, Node.js, NestJS, Angular, React">
+<style>.m{font-family:'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}.s{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif}</style>
+<rect x="1" y="1" width="1198" height="196" rx="12" fill="#0d0d0c" stroke="#2b2b27" stroke-width="2"/>
+<text class="m" x="36" y="42" font-size="15" fill="#8a8880"><tspan fill="#788c5d">~</tspan>/skills.md</text>
+<text class="m" x="1164" y="42" text-anchor="end" font-size="14" fill="#788c5d">[stack]</text>
+<rect x="36" y="66" width="1128" height="1" fill="#2b2b27"/>
+<text class="m" x="36" y="120" font-size="16" fill="#8a8880">·  <tspan fill="#788c5d">cloud</tspan><tspan x="132" fill="#faf9f5">AWS</tspan></text><text class="m" x="612" y="120" font-size="16" fill="#8a8880">·  <tspan fill="#788c5d">data</tspan><tspan x="708" fill="#faf9f5">MySQL · MSSQL · PostgreSQL</tspan></text><text class="m" x="36" y="154" font-size="16" fill="#8a8880">·  <tspan fill="#788c5d">lang</tspan><tspan x="132" fill="#faf9f5">Kotlin · TypeScript · JavaScript</tspan></text><text class="m" x="612" y="154" font-size="16" fill="#8a8880">·  <tspan fill="#788c5d">web</tspan><tspan x="708" fill="#faf9f5">Node.js · NestJS · Angular · React</tspan></text>
+
+</svg>

@@ -1,93 +1,152 @@
 #!/usr/bin/env python3
-"""Builds the profile SVGs (hero, project cards, isometric contribution graph)."""
-import random, os, sys, html
+"""Builds the profile cards: hero, projects, stack and an isometric contribution graph.
+
+Every card shares one frame (border, corner radius, padding, header and footer rows)
+so the images line up as one set on the profile page.
+
+  python3 tools/build.py                       hero, project and stack cards
+  python3 tools/build.py contributions         contribution card from the live calendar
+  python3 tools/build.py LEVELS TOTAL START    everything, contribution card from given data
+"""
+import random, os, sys, html, datetime
+
 OUT = os.path.join(os.path.dirname(__file__), '..', 'assets')
-BG = '#0d0f0b'; PANEL = '#12150f'; LINE = '#2a3122'
-OLIVE = '#8fa463'; OLIVE_D = '#4c5a32'; PROMPT = '#a3be6c'; BLUE = '#7aa2f7'
-FG = '#e6e8e1'; MUTED = '#8b917f'; DIM = '#5d6354'
-MONO = "ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, Consolas, monospace"
+USER = os.environ.get('PROFILE_USER', 'bettep-dev')
+
+# colours taken from bettep.org
+BG = '#0d0d0c'; LINE = '#2b2b27'; RULE = '#b0aea5'
+OLIVE = '#788c5d'; BLUE = '#6a9bcc'; ORANGE = '#d97757'
+FG = '#faf9f5'; MUTED = '#b0aea5'; DIM = '#8a8880'
+MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif"
 esc = html.escape
 
-FONT = {  # 5x7 bitmap
- 'B':["1111.","1...1","1...1","1111.","1...1","1...1","1111."],
- 'E':["11111","1....","1....","1111.","1....","1....","11111"],
- 'T':["11111","..1..","..1..","..1..","..1..","..1..","..1.."],
- 'P':["1111.","1...1","1...1","1111.","1....","1....","1...."],
- 'S':[".1111","1....","1....",".111.","....1","....1","1111."],
- 'U':["1...1","1...1","1...1","1...1","1...1","1...1",".111."],
- 'D':["1111.","1...1","1...1","1...1","1...1","1...1","1111."],
- 'I':["11111","..1..","..1..","..1..","..1..","..1..","11111"],
- 'O':[".111.","1...1","1...1","1...1","1...1","1...1",".111."],
- ' ':["....."]*7,
-}
+W = 1200           # full-width card
+HALF = 600         # half-width card
+PAD = 36           # inner padding on every side
+HEAD = 66          # header row height (path + tag), rule under it
 
-def pixel_text(txt, x, y, px, fill, gap=1):
-    out = []; cx = x
-    for ch in txt:
-        g = FONT[ch]
-        for r, row in enumerate(g):
-            for c, v in enumerate(row):
-                if v == '1':
-                    out.append(f'M{cx+c*px} {y+r*px}h{px-gap}v{px-gap}h-{px-gap}z')
-        cx += (5 + 1) * px
-    return f'<path d="{"".join(out)}" fill="{fill}"/>', cx - x - px
+# ── frame ────────────────────────────────────────────────────────────────────
+def frame(w, h, path, tag, body, label, footer=None, extra_style=''):
+    foot = ''
+    if footer:
+        left, right = footer
+        foot = (f'<rect x="{PAD}" y="{h-HEAD}" width="{w-2*PAD}" height="1" fill="{LINE}"/>'
+                f'<g transform="translate(0,{h-PAD+1})">{left}{right}</g>')
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{esc(label)}">
+<style>.m{{font-family:{MONO}}}.s{{font-family:{SANS}}}{extra_style}</style>
+<rect x="1" y="1" width="{w-2}" height="{h-2}" rx="12" fill="{BG}" stroke="{LINE}" stroke-width="2"/>
+<text class="m" x="{PAD}" y="{PAD+6}" font-size="15" fill="{DIM}"><tspan fill="{OLIVE}">~</tspan>/{esc(path)}</text>
+<text class="m" x="{w-PAD}" y="{PAD+6}" text-anchor="end" font-size="14" fill="{OLIVE}">[{esc(tag)}]</text>
+<rect x="{PAD}" y="{HEAD}" width="{w-2*PAD}" height="1" fill="{LINE}"/>
+{body}
+{foot}
+</svg>'''
 
-def stars(w, h, n, seed):
+def foot_text(w, left, right, right_fill=FG):
+    l = f'<text class="m" x="{PAD}" y="0" font-size="14" fill="{MUTED}">{esc(left)}</text>' if left else ''
+    r = f'<text class="m" x="{w-PAD}" y="0" text-anchor="end" font-size="14" fill="{right_fill}">{esc(right)}</text>' if right else ''
+    return l, r
+
+def prompt(x, y, cmd, size=17):
+    return (f'<text class="m" x="{x}" y="{y}" font-size="{size}" fill="{FG}">'
+            f'<tspan fill="{OLIVE}">bettep</tspan><tspan fill="{MUTED}">@</tspan><tspan fill="{BLUE}">dev</tspan>'
+            f'<tspan fill="{ORANGE}">:~</tspan>$ {esc(cmd)}</text>')
+
+def save(name, svg):
+    with open(os.path.join(OUT, name), 'w') as f:
+        f.write(svg)
+
+# ── ANSI Shadow logo, drawn the way bettep.org renders it ────────────────────
+LOGO = [
+"██████╗ ███████╗████████╗████████╗███████╗██████╗    ███████╗████████╗██╗   ██╗██████╗ ██╗ ██████╗ ",
+"██╔══██╗██╔════╝╚══██╔══╝╚══██╔══╝██╔════╝██╔══██╗   ██╔════╝╚══██╔══╝██║   ██║██╔══██╗██║██╔═══██╗",
+"██████╔╝█████╗     ██║      ██║   █████╗  ██████╔╝   ███████╗   ██║   ██║   ██║██║  ██║██║██║   ██║",
+"██╔══██╗██╔══╝     ██║      ██║   ██╔══╝  ██╔═══╝    ╚════██║   ██║   ██║   ██║██║  ██║██║██║   ██║",
+"██████╔╝███████╗   ██║      ██║   ███████╗██║        ███████║   ██║   ╚██████╔╝██████╔╝██║╚██████╔╝",
+"╚═════╝ ╚══════╝   ╚═╝      ╚═╝   ╚══════╝╚═╝        ╚══════╝   ╚═╝    ╚═════╝ ╚═════╝ ╚═╝ ╚═════╝ ",
+]
+
+def logo(x0, y0, cw, ch, fill):
+    a, b = 1/3, 2/3
+    seg = {  # double-line box characters as polylines in a unit cell
+        '═': [[(0, a), (1, a)], [(0, b), (1, b)]],
+        '║': [[(a, 0), (a, 1)], [(b, 0), (b, 1)]],
+        '╗': [[(0, a), (b, a), (b, 1)], [(0, b), (a, b), (a, 1)]],
+        '╔': [[(1, a), (a, a), (a, 1)], [(1, b), (b, b), (b, 1)]],
+        '╝': [[(0, b), (b, b), (b, 0)], [(0, a), (a, a), (a, 0)]],
+        '╚': [[(1, b), (a, b), (a, 0)], [(1, a), (b, a), (b, 0)]],
+    }
+    blocks, lines = [], []
+    for r, row in enumerate(LOGO):
+        c = 0
+        while c < len(row):
+            ch_ = row[c]
+            x, y = x0 + c * cw, y0 + r * ch
+            if ch_ == '█':
+                n = 1
+                while c + n < len(row) and row[c + n] == '█':
+                    n += 1
+                blocks.append(f'M{x:.2f} {y:.2f}h{n*cw:.2f}v{ch:.2f}h{-n*cw:.2f}z')
+                c += n
+                continue
+            for pl in seg.get(ch_, []):
+                lines.append(' '.join(f'{"M" if i == 0 else "L"}{x+px*cw:.2f} {y+py*ch:.2f}'
+                                      for i, (px, py) in enumerate(pl)))
+            c += 1
+    sw = ch * 0.085
+    return (f'<path d="{"".join(blocks)}" fill="{fill}"/>'
+            f'<path d="{" ".join(lines)}" fill="none" stroke="{fill}" stroke-width="{sw:.2f}" stroke-linecap="square"/>')
+
+def double_rule(x, y, w):
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="1.5" fill="{RULE}" opacity=".85"/>'
+            f'<rect x="{x}" y="{y+4}" width="{w}" height="1.5" fill="{RULE}" opacity=".85"/>')
+
+def stars(w, h, n, seed, top):
     rnd = random.Random(seed); s = []
-    for i in range(n):
-        x, y = rnd.uniform(0, w), rnd.uniform(0, h); r = rnd.choice([0.6, 0.8, 1.0, 1.3])
-        d = rnd.uniform(2, 6); dl = rnd.uniform(0, 5)
+    for _ in range(n):
+        x, y = rnd.uniform(PAD, w - PAD), rnd.uniform(top, h - PAD)
+        r = rnd.choice([0.6, 0.8, 1.0, 1.2]); d = rnd.uniform(3, 7); dl = rnd.uniform(0, 6)
         s.append(f'<circle class="tw" cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="#ffffff" style="animation-duration:{d:.1f}s;animation-delay:{dl:.1f}s"/>')
     return ''.join(s)
 
+# ── cards ────────────────────────────────────────────────────────────────────
 def hero():
-    W, H = 1200, 420
-    px = 14
-    big, bw = pixel_text('BETTEP STUDIO', 0, 0, px, OLIVE)
-    shadow, _ = pixel_text('BETTEP STUDIO', 0, 0, px, OLIVE_D)
-    ox = 64; oy = 120
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="Bettep Studio">
-<style>
-.tw{{animation:tw 4s ease-in-out infinite;opacity:.25}}
-@keyframes tw{{0%,100%{{opacity:.15}}50%{{opacity:.85}}}}
-.cur{{animation:bl 1.1s steps(1) infinite}}
-@keyframes bl{{50%{{opacity:0}}}}
-.m{{font-family:{MONO}}}
-</style>
-<rect width="{W}" height="{H}" rx="14" fill="{BG}"/>
-{stars(W, H, 90, 7)}
-<text class="m" x="{ox}" y="70" font-size="20" fill="{FG}"><tspan fill="{PROMPT}">bettep</tspan><tspan fill="{MUTED}">@</tspan><tspan fill="{BLUE}">dev</tspan><tspan fill="{MUTED}">:~$</tspan> echo "Bettep" &amp;&amp; cat ~/studio.md</text>
-<rect x="{ox}" y="94" width="{W-2*ox}" height="2" fill="{DIM}"/><rect x="{ox}" y="99" width="{W-2*ox}" height="1" fill="{DIM}"/>
-<g transform="translate({ox+5},{oy+5})">{shadow}</g>
-<g transform="translate({ox},{oy})">{big}</g>
-<rect x="{ox}" y="{oy+7*px+26}" width="{W-2*ox}" height="2" fill="{DIM}"/><rect x="{ox}" y="{oy+7*px+31}" width="{W-2*ox}" height="1" fill="{DIM}"/>
-<text class="m" x="{ox}" y="{oy+7*px+76}" font-size="20" fill="{MUTED}">[full-stack · since 2010]  <tspan fill="{FG}" font-weight="700">apps, agents &amp; the tooling in between.</tspan></text>
-<text class="m" x="{ox}" y="{oy+7*px+122}" font-size="20" fill="{FG}"><tspan fill="{PROMPT}">bettep</tspan><tspan fill="{MUTED}">@</tspan><tspan fill="{BLUE}">dev</tspan><tspan fill="{MUTED}">:~$</tspan> <tspan fill="{DIM}">ls ~/projects</tspan></text>
-<rect class="cur" x="{ox+478}" y="{oy+7*px+106}" width="11" height="21" fill="{PROMPT}"/>
-</svg>'''
-    open(os.path.join(OUT, 'hero.svg'), 'w').write(svg)
+    inner = W - 2 * PAD
+    cols = len(LOGO[0])
+    cw = (inner - 40) / cols             # logo spans the card with a little air
+    chh = cw / 0.585                     # JetBrains Mono cell proportions
+    y_prompt = HEAD + PAD + 18
+    y_rule1 = y_prompt + 22
+    y_logo = y_rule1 + 28
+    y_rule2 = y_logo + 6 * chh + 24
+    y_tag = y_rule2 + 46
+    h = round(y_tag + PAD + 4)
+    body = (stars(W, h, 70, 7, HEAD + 8)
+            + prompt(PAD, y_prompt, 'echo "Bettep" && cat ~/studio.md')
+            + double_rule(PAD, y_rule1, inner)
+            + f'<g>{logo(PAD + 20, y_logo, cw, chh, OLIVE)}</g>'
+            + double_rule(PAD, round(y_rule2, 1), inner)
+            + f'<text class="m" x="{PAD}" y="{y_tag:.0f}" font-size="17" fill="{DIM}">[Full-Stack · since 2010]  '
+              f'<tspan fill="{FG}" font-weight="700">apps, agents &amp; the tooling in between.</tspan></text>')
+    style = '.tw{animation:tw 5s ease-in-out infinite;opacity:.2}@keyframes tw{0%,100%{opacity:.12}50%{opacity:.7}}'
+    save('hero.svg', frame(W, h, 'studio', 'bettep.org', body,
+                           'Bettep Studio. Full-stack since 2010: apps, agents and the tooling in between.',
+                           extra_style=style))
 
-def card(slug, path, title, lines, stack, meta, tag, W=600):
-    H = 250
-    body = ''.join(f'<text x="32" y="{132+i*26}" font-family="{SANS}" font-size="17" fill="{MUTED}">{esc(l)}</text>' for i, l in enumerate(lines))
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="{esc(title)}">
-<rect x="1" y="1" width="{W-2}" height="{H-2}" rx="12" fill="{PANEL}" stroke="{LINE}" stroke-width="2"/>
-<text x="32" y="46" font-family="{MONO}" font-size="15" fill="{DIM}"><tspan fill="{PROMPT}">~</tspan>/{esc(path)}</text>
-<text x="{W-32}" y="46" text-anchor="end" font-family="{MONO}" font-size="14" fill="{OLIVE}">[{esc(tag)}]</text>
-<text x="32" y="94" font-family="{SANS}" font-size="30" font-weight="700" letter-spacing="-0.5" fill="{FG}">{esc(title)}</text>
-{body}
-<rect x="32" y="{H-58}" width="{W-64}" height="1" fill="{LINE}"/>
-<text x="32" y="{H-28}" font-family="{MONO}" font-size="14" fill="{MUTED}">{esc(stack)}</text>
-<text x="{W-32}" y="{H-28}" text-anchor="end" font-family="{MONO}" font-size="14" fill="{FG}">{esc(meta)}</text>
-</svg>'''
-    open(os.path.join(OUT, f'card-{slug}.svg'), 'w').write(svg)
+def card(slug, path, title, lines, stack, meta, tag, w=HALF):
+    h = 290
+    y_title = HEAD + PAD + 22
+    body = f'<text class="s" x="{PAD}" y="{y_title}" font-size="30" font-weight="700" letter-spacing="-0.5" fill="{FG}">{esc(title)}</text>'
+    body += ''.join(f'<text class="s" x="{PAD}" y="{y_title+40+i*26}" font-size="17" fill="{MUTED}">{esc(l)}</text>'
+                    for i, l in enumerate(lines))
+    save(f'card-{slug}.svg', frame(w, h, path, tag, body, title, footer=foot_text(w, stack, meta)))
 
 def cards():
     card('glass-atrium', 'projects/glass-atrium', 'Glass Atrium',
          ['One orchestrator, a fleet of specialist agents, and no agent-to-agent handoffs.',
           'Every cost lands on a local monitor. Prompt patches ship only after they win a live trial.'],
-         'shell · python · typescript', 'claude code harness · macOS · MIT', '2026', W=1200)
+         'shell · python · typescript', 'claude code harness · macOS · MIT', '2026', w=W)
     card('sixmon', 'apps/sixmon', 'SixMon',
          ['Log feeds, sleep and diapers one-handed,', 'straight from the notification.'],
          'kotlin · android', 'google play', '2026')
@@ -95,54 +154,64 @@ def cards():
          ['Hear what is around you', 'with your earphones in.'],
          'kotlin · android', '5K+ installs · 4.2★', '2021')
 
+def stack():
+    groups = [('cloud', 'AWS'), ('data', 'MySQL · MSSQL · PostgreSQL'),
+              ('lang', 'Kotlin · TypeScript · JavaScript'), ('web', 'Node.js · NestJS · Angular · React')]
+    h = HEAD + PAD + 2 * 34 + PAD - 8
+    colx = [PAD, W // 2 + 12]
+    body = ''
+    for i, (k, v) in enumerate(groups):
+        x = colx[i % 2]; y = HEAD + PAD + 18 + (i // 2) * 34
+        body += (f'<text class="m" x="{x}" y="{y}" font-size="16" fill="{DIM}">·  <tspan fill="{OLIVE}">{k}</tspan>'
+                 f'<tspan x="{x+96}" fill="{FG}">{esc(v)}</tspan></text>')
+    save('stack.svg', frame(W, h, 'skills.md', 'stack', body,
+                            'Stack: AWS, MySQL, MSSQL, PostgreSQL, Kotlin, TypeScript, JavaScript, Node.js, NestJS, Angular, React'))
+
 def contrib(levels, total, start):
-    # isometric grid: weeks along x-axis, days along y-axis
-    W, H = 1200, 520
-    cw = 15.0  # cube footprint
+    h = 660
     heights = {0: 2, 1: 10, 2: 22, 3: 38, 4: 58}
-    tops = {0: '#1b2016', 1: '#3d4a2a', 2: '#5d7139', 3: '#86a24f', 4: '#b7d37a'}
+    tops = {0: '#1c1d19', 1: '#3a4530', 2: '#566744', 3: '#788c5d', 4: '#a9bf86'}
     def shade(hexc, f):
-        h = hexc.lstrip('#'); r, g, b = (int(h[i:i+2], 16) for i in (0, 2, 4))
+        hx = hexc.lstrip('#'); r, g, b = (int(hx[i:i+2], 16) for i in (0, 2, 4))
         return '#%02x%02x%02x' % (int(r*f), int(g*f), int(b*f))
-    import datetime
     d0 = datetime.date.fromisoformat(start)
     first_wd = (d0.weekday() + 1) % 7  # sunday=0
     cells = []
     for i, lv in enumerate(levels):
-        idx = i + first_wd; wk, wd = divmod(idx, 7); cells.append((wk, wd, int(lv)))
-    ox, oy = 230, 170
-    def iso(x, y):
-        return ox + x * 17 - y * 10, oy + x * 5 + y * 6
+        wk, wd = divmod(i + first_wd, 7); cells.append((wk, wd, int(lv)))
+    weeks = max(c[0] for c in cells) + 1
+    sx, sy = 17, 5            # one week step
+    tx, ty = -10, 6           # one day step
+    span = weeks * sx + 7 * -tx
+    ox = (W - span) / 2 + 7 * -tx + 24
+    oy = 250
+    iso = lambda x, y: (ox + x * sx + y * tx, oy + x * sy + y * ty)
+    cells.sort(key=lambda c: (sy * c[0] + ty * c[1], c[0]))
     polys = []
-    cells.sort(key=lambda c: (5 * c[0] + 6 * c[1], c[0]))
+    s = 0.86
+    f = lambda pts: ' '.join(f'{x:.0f},{y:.0f}' for x, y in pts)
     for wk, wd, lv in cells:
-        hgt = heights[lv]; t = tops[lv]
-        gx, gy = wk * 1.0, wd * 1.0 * 1.0
-        s = 0.86
-        a = iso(gx, gy); b = iso(gx + s, gy); c = iso(gx + s, gy + s); d = iso(gx, gy + s)
-        up = lambda p: (p[0], p[1] - hgt)
-        A, B, C, D = map(up, (a, b, c, d))
-        f = lambda pts: ' '.join(f'{x:.0f},{y:.0f}' for x, y in pts)
-        polys.append(f'<polygon points="{f([D,C,c,d])}" fill="{shade(t,.62)}"/>')
-        polys.append(f'<polygon points="{f([B,C,c,b])}" fill="{shade(t,.8)}"/>')
-        polys.append(f'<polygon points="{f([A,B,C,D])}" fill="{t}"/>')
-    legend = ''.join(f'<rect x="{W-200+i*24}" y="{H-46}" width="16" height="16" rx="3" fill="{tops[i]}"/>' for i in range(5))
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="{total} contributions in the last year">
-<rect width="{W}" height="{H}" rx="14" fill="{BG}"/>
-<text x="48" y="58" font-family="{MONO}" font-size="18" fill="{FG}"><tspan fill="{PROMPT}">bettep</tspan><tspan fill="{MUTED}">@</tspan><tspan fill="{BLUE}">dev</tspan><tspan fill="{MUTED}">:~$</tspan> git log --since="1 year"</text>
-<text x="48" y="104" font-family="{SANS}" font-size="40" font-weight="700" letter-spacing="-1" fill="{FG}">{total}</text>
-<text x="48" y="132" font-family="{MONO}" font-size="15" fill="{MUTED}">contributions in the last year</text>
-<g transform="translate(0,0)">{''.join(polys)}</g>
-<text x="{W-224}" y="{H-33}" text-anchor="end" font-family="{MONO}" font-size="13" fill="{DIM}">less</text>{legend}
-<text x="{W-72}" y="{H-33}" font-family="{MONO}" font-size="13" fill="{DIM}">more</text>
-</svg>'''
-    open(os.path.join(OUT, 'contributions.svg'), 'w').write(svg)
-
-USER = os.environ.get('PROFILE_USER', 'bettep-dev')
+        hg = heights[lv]; t = tops[lv]
+        a = iso(wk, wd); b = iso(wk + s, wd); c = iso(wk + s, wd + s); d = iso(wk, wd + s)
+        A, B, C, D = ((p[0], p[1] - hg) for p in (a, b, c, d))
+        polys.append(f'<polygon points="{f([D,C,c,d])}" fill="{shade(t,.62)}"/>'
+                     f'<polygon points="{f([B,C,c,b])}" fill="{shade(t,.8)}"/>'
+                     f'<polygon points="{f([A,B,C,D])}" fill="{t}"/>')
+    y_p = HEAD + PAD + 18
+    body = (prompt(PAD, y_p, 'git log --since="1 year"')
+            + f'<text class="s" x="{PAD}" y="{y_p+56}" font-size="44" font-weight="700" letter-spacing="-1" fill="{FG}">{esc(total)}</text>'
+            + f'<text class="m" x="{PAD}" y="{y_p+84}" font-size="15" fill="{MUTED}">contributions in the last year</text>'
+            + f'<g>{"".join(polys)}</g>')
+    legend = (f'<text class="m" x="{W-PAD-150}" y="0" text-anchor="end" font-size="14" fill="{DIM}">less</text>'
+              + ''.join(f'<rect x="{W-PAD-140+i*22}" y="-13" width="15" height="15" rx="3" fill="{tops[i]}"/>' for i in range(5))
+              + f'<text class="m" x="{W-PAD}" y="0" text-anchor="end" font-size="14" fill="{DIM}">more</text>')
+    left = f'<text class="m" x="{PAD}" y="0" font-size="14" fill="{MUTED}">redrawn daily</text>'
+    save('contributions.svg', frame(W, h, 'activity', 'last 12 months', body,
+                                    f'{total} contributions in the last year', footer=(left, legend)))
 
 def fetch():
     """Reads the public contribution calendar, the same one the profile shows."""
-    import re, urllib.request, datetime
+    import re, urllib.request
     req = urllib.request.Request(f'https://github.com/users/{USER}/contributions',
                                  headers={'User-Agent': 'profile-readme-builder'})
     page = urllib.request.urlopen(req, timeout=30).read().decode('utf-8')
@@ -162,9 +231,9 @@ def fetch():
 
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
-    if len(sys.argv) > 3:
-        hero(); cards(); contrib(sys.argv[1], sys.argv[2], sys.argv[3])
-    elif len(sys.argv) > 1 and sys.argv[1] == 'contributions':
+    if len(sys.argv) > 1 and sys.argv[1] == 'contributions':
         contrib(*fetch())
     else:
-        hero(); cards()
+        hero(); cards(); stack()
+        if len(sys.argv) > 3:
+            contrib(sys.argv[1], sys.argv[2], sys.argv[3])
